@@ -364,8 +364,9 @@ export class ZankyoUi {
   modCard(mod) {
     const t = this.t;
     const state = this.packages().find(p => p.id === mod.id);
+    const avatarImage = image(mod.iconDataUrl);
     return group('mod-card', [
-      node('avatar', mod.name, { image: image(mod.iconDataUrl) }), group('column', [
+      node('avatar', mod.name, { image: avatarImage, ...(!avatarImage && mod.iconUrl ? { url: mod.iconUrl } : {}) }), group('column', [
         row(node('heading', mod.name), node('badge', (this.ui.showModVersions !== false ? 'v' + mod.version + ' · ' : '') +
           ['electron', 'gpui', 'zankyo'].filter(target => this.supports(mod, target)).join(' / '), { tone: 'muted' })),
         this.ui.showModIds !== false && text(mod.id, 'muted'),
@@ -418,14 +419,18 @@ export class ZankyoUi {
         this.choices(t.cardLayout, 'layout', this.ui.cardLayout, [['list', t.layoutList], ['grid', t.layoutGrid]], id => this.preference({ cardLayout: id })),
       ),
       group('drop', [this.pick(t.dropHint, 'import')]),
-      ...this.pagedCards(matches, mod => this.modCard(mod)),
+      ...this.pagedCards(matches, mod => this.modCard(mod), { gridLayout: this.ui.cardLayout === 'grid' }),
     ];
   }
-  pagedCards(items, render) {
+  pagedCards(items, render, { gridLayout = false, columns = 2 } = {}) {
     const slice = items.slice(this.offset, this.offset + 24);
+    const cards = !slice.length
+      ? [section(this.t.marketEmptySearch, text(this.t.marketEmptySearchHint, 'muted'))]
+      : gridLayout
+        ? [group('grid', slice.map(render), { gap: 16 })]
+        : chunk(slice, columns).map(rows => group('columns', rows.map(render)));
     return [
-      ...(!slice.length ? [section(this.t.marketEmptySearch, text(this.t.marketEmptySearchHint, 'muted'))] :
-        chunk(slice, this.ui.cardLayout === 'grid' ? 2 : 1).map(rows => group('columns', rows.map(render)))),
+      ...cards,
       row(
         this.offset > 0 && this.act('←', 'previous', () => { this.offset = Math.max(0, this.offset - 24); }),
         text(`${Math.floor(this.offset / 24) + 1} / ${Math.max(1, Math.ceil(items.length / 24))}`, 'muted'),
@@ -436,18 +441,30 @@ export class ZankyoUi {
   marketCard(mod) {
     const t = this.t;
     const installed = this.mods.find(p => p.id === mod.id);
+    const avatarImage = image(mod.iconDataUrl);
     return group('card', [
-      group('identity', [node('avatar', mod.name, { image: image(mod.iconDataUrl) }), group('column', [node('heading', mod.nameZh && this.locale === 'zh' ? mod.nameZh : mod.name),
-        text([mod.author, mod.version].filter(Boolean).join(' · '), 'muted')]), mod.channel === 'official' && node('badge', t.marketOfficial)]),
-      text(this.locale === 'zh' && mod.descriptionZh ? mod.descriptionZh : mod.description, 'muted'),
-      text((mod.tags || []).join(' · '), 'muted'),
-      row(this.act(t.marketDetails, 'detail/' + mod.id, () => this.loadModal(async () => ({
-        kind: 'detail', mod: await this.details(mod),
-      }))), this.act(installed ? (mod.updateAvailable ? t.updateMarket : t.installedMarket) : t.installMarket, 'install/' + mod.id, async () => {
-        await this.request('/api/market/install', 'POST', { id: mod.id, enable: true });
-        await this.refresh(); await this.marketRefresh(); this.message(t.marketInstalledToast.replace('{name}', mod.name));
-      }, { tone: 'primary', disabled: Boolean(installed && !mod.updateAvailable) })),
-    ]);
+      group('identity', [
+        node('avatar', mod.name, { image: avatarImage, ...(!avatarImage && mod.iconUrl ? { url: mod.iconUrl } : {}), width: 52, height: 52, radius: 14 }),
+        group('column', [
+          node('heading', mod.nameZh && this.locale === 'zh' ? mod.nameZh : mod.name, { size: 16, weight: 'bold', truncate: true }),
+          text([mod.author, mod.version, mod.downloads ? `↓ ${mod.downloads}` : '', mod.views ? `👁 ${mod.views}` : ''].filter(Boolean).join(' · '), 'muted', { size: 12, truncate: true }),
+        ], { gap: 2, grow: true }),
+        mod.channel === 'official' && node('badge', t.marketOfficial),
+        mod.updateAvailable && node('badge', t.updateMarket, { tone: 'primary' }),
+      ], { align: 'center', gap: 12 }),
+      this.ui.showModDescriptions !== false && text(this.locale === 'zh' && mod.descriptionZh ? mod.descriptionZh : mod.description, 'muted', { size: 12 }),
+      (mod.tags || []).length > 0 && row(...(mod.tags || []).slice(0, 4).map(tag => node('badge', tag, { tone: 'muted' }))),
+      row(
+        { kind: 'spacer' },
+        this.act(t.marketDetails, 'detail/' + mod.id, () => this.loadModal(async () => ({
+          kind: 'detail', mod: await this.details(mod),
+        }))),
+        this.act(installed ? (mod.updateAvailable ? t.updateMarket : t.installedMarket) : t.installMarket, 'install/' + mod.id, async () => {
+          await this.request('/api/market/install', 'POST', { id: mod.id, enable: true });
+          await this.refresh(); await this.marketRefresh(); this.message(t.marketInstalledToast.replace('{name}', mod.name));
+        }, { tone: 'primary', disabled: Boolean(installed && !mod.updateAvailable) }),
+      ),
+    ], { width: 360, padding: 18, gap: 10 });
   }
   marketPage() {
     const t = this.t;
@@ -466,21 +483,21 @@ export class ZankyoUi {
         this.act(t.refreshMarket, 'market-refresh', () => this.marketRefresh(true)),
       ]),
       this.recommended.length > 0 && section(t.marketRecommend, text(t.marketRecommendHint, 'muted'),
-        group('columns', this.recommended.slice(this.recommendation, this.recommendation + 2).map(mod => this.marketCard(mod))),
-        this.recommended.length > 2 && row(this.act('←', 'recommend-previous', () => {
-          this.recommendation = Math.max(0, this.recommendation - 2);
+        group('grid', this.recommended.slice(this.recommendation, this.recommendation + 3).map(mod => this.marketCard(mod)), { gap: 16 }),
+        this.recommended.length > 3 && row(this.act('←', 'recommend-previous', () => {
+          this.recommendation = Math.max(0, this.recommendation - 3);
         }), this.act('→', 'recommend-next', () => {
-          this.recommendation = this.recommendation + 2 >= this.recommended.length ? 0 : this.recommendation + 2;
+          this.recommendation = this.recommendation + 3 >= this.recommended.length ? 0 : this.recommendation + 3;
         }))),
       this.random.length > 0 && section(t.marketRandom,
         this.act(t.marketRandomOnce, 'market-shuffle', () => this.shuffle()),
-        group('columns', this.random.map(mod => this.marketCard(mod)))),
+        group('grid', this.random.map(mod => this.marketCard(mod)), { gap: 16 })),
       field('search', t.searchMarket, this.query, { change: true }),
       row(...[['all', t.filterAll], ['updates', t.filterUpdates], ['installed', t.filterInstalled], ['available', t.filterAvailable]].map(([id, label]) =>
         this.act(label, 'market-filter/' + id, () => { this.marketFilter = id; this.offset = 0; }, { selected: this.marketFilter === id }))),
       row(...['', ...new Set(this.market.flatMap(mod => mod.tags || []))].slice(0, 14).map(tag =>
-        this.act(tag || t.marketAllTags, 'tag/' + tag, () => { this.tag = tag; this.offset = 0; }, { selected: this.tag === tag }))),
-      ...this.pagedCards(matches, mod => this.marketCard(mod)),
+        this.act(tag || t.marketAllTags, 'tag/' + tag, () => { this.tag = tag; this.offset = 0; }, { kind: 'pill', selected: this.tag === tag }))),
+      ...this.pagedCards(matches, mod => this.marketCard(mod), { gridLayout: true }),
     ];
   }
   modalBody() {
