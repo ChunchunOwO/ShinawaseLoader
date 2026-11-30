@@ -302,3 +302,123 @@ test('ZankyoMods logs load failures and stops polling unsupported providers.poll
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Replicated Zankyo UIs emit split layouts, covers, parsed lyric rows and auto-enable MV player bar source', async t => {
+  const streaming = fixture('echo.community-streaming');
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const address = new URL(url);
+    if (address.hostname === 'lrclib.net') {
+      return new Response(JSON.stringify([{
+        id: 456, trackName: 'Line Test', artistName: 'Artist', albumName: 'Album',
+        duration: 180, syncedLyrics: '[00:05.00]First line\n[00:10.00]Second line', plainLyrics: 'First line', instrumental: false,
+      }]));
+    }
+    const rawBody = address.pathname.includes('/album/')
+      ? {
+          code: 200,
+          album: { id: 10, name: 'Debut Album', artist: { name: 'Artist' }, picUrl: 'https://img.test/album.jpg' },
+          songs: [{ id: 11, name: 'Track One', ar: [{ name: 'Artist' }], al: { name: 'Debut Album', picUrl: 'https://img.test/album.jpg' }, dt: 200000 }],
+        }
+      : {
+          code: 200,
+          result: {
+            songs: [{ id: 1, name: 'Cover Song', ar: [{ name: 'Artist' }], al: { name: 'Album', picUrl: 'https://img.test/cover.jpg' }, dt: 185000 }],
+            albums: [{ id: 10, name: 'Debut Album', artist: { name: 'Artist' }, picUrl: 'https://img.test/album.jpg', size: 10 }],
+          },
+          songs: [{ id: 1, name: 'Cover Song', artists: [{ name: 'Artist' }], album: { name: 'Album', picUrl: 'https://img.test/cover.jpg' }, duration: 185000 }],
+          albums: [{ id: 10, name: 'Debut Album', artist: { name: 'Artist' }, picUrl: 'https://img.test/album.jpg', size: 10 }],
+        };
+    return new Response(JSON.stringify(rawBody));
+  });
+  let streamDisposed, mvDisposed, lyricsDisposed;
+  try {
+    streamDisposed = await entry('ECHO-Streaming').activate(streaming.ctx);
+    assert.ok(streaming.nodes().some(n => n.kind === 'split'));
+    assert.ok(!streaming.nodes().some(n => /SHINAWASE\s*·|shinawase\./i.test(String(n.text || ''))));
+    assert.ok(streaming.nodes().some(n => n.kind === 'image' && n.image?.format === 'svg'));
+    await streaming.action('search', { 'stream-query': 'Cover Song' });
+    assert.ok(streaming.nodes().some(n => n.kind === 'image' && String(n.url).startsWith('https://img.test/cover.jpg') && n.width === 40));
+    await streaming.action('type/album');
+    assert.ok(streaming.nodes().some(n => n.kind === 'grid'));
+    await streaming.action('open/0');
+    assert.ok(streaming.nodes().some(n => n.text === 'Debut Album'));
+    await streaming.action('back-album');
+    assert.ok(streaming.nodes().some(n => n.kind === 'grid'));
+
+    const mv = fixture('echo.mv');
+    mv.ctx.zankyo.settings.get = async () => ({ lyricsWorkshopMvSource: null, lyricsWorkshopMvResume: true });
+    mvDisposed = await entry('ECHO-MV').activate(mv.ctx);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(mv.calls.some(([method, patch]) => method === 'settings.set' && patch.lyricsWorkshopMvSource?.plugin === 'shinawase.echo.mv'));
+    assert.ok(mv.nodes().some(n => n.kind === 'split'));
+    assert.ok(!mv.nodes().some(n => /SHINAWASE\s*·|shinawase\./i.test(String(n.text || ''))));
+    mvDisposed(); mvDisposed = null; mv.close();
+
+    const lyrics = fixture('echo.lyrics-match-whitebox');
+    lyricsDisposed = await entry('ECHO-LyricsMatchWhitebox').activate(lyrics.ctx);
+    assert.ok(!lyrics.nodes().some(n => /SHINAWASE\s*·|shinawase\./i.test(String(n.text || ''))));
+    await lyrics.action('source/lrclib');
+    await lyrics.action('search', {});
+    assert.ok(lyrics.nodes().some(n => n.kind === 'split'));
+    assert.ok(lyrics.nodes().some(n => n.text === '00:05'));
+    assert.ok(lyrics.nodes().some(n => n.text === 'First line'));
+    lyricsDisposed(); lyricsDisposed = null; lyrics.close();
+  } finally {
+    streamDisposed?.();
+    streaming.close();
+  }
+});
+
+test('MediaRelay follows safe redirects and Streaming resolves Bilibili without yt-dlp', async t => {
+  const { createServer } = await import('node:http');
+  const target = createServer((req, res) => {
+    if (req.url === '/redirect') {
+      res.writeHead(302, { Location: '/final' }).end();
+      return;
+    }
+    if (req.url === '/final') {
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': '5' }).end('audio');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise(resolve => target.listen(0, '127.0.0.1', resolve));
+  const relay = await createMediaRelay();
+  const baseUrl = `http://127.0.0.1:${target.address().port}`;
+  const streaming = fixture('echo.community-streaming');
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const value = String(url);
+    if (value.startsWith('http://127.0.0.1:')) return originalFetch(url, init);
+    if (value.includes('api.bilibili.com/x/web-interface/view')) {
+      return new Response(JSON.stringify({ code: 0, data: { bvid: 'BV1xx', cid: 99, title: 'Bili Track', owner: { name: 'UP' }, duration: 120, pic: 'https://img.test/bili.jpg' } }));
+    }
+    if (value.includes('api.bilibili.com/x/player/playurl')) {
+      return new Response(JSON.stringify({ code: 0, data: { dash: { audio: [{ baseUrl: `${baseUrl}/redirect`, bandwidth: 192000 }] } } }));
+    }
+    return originalFetch(url, init);
+  });
+  let disposed;
+  try {
+    const relayed = relay.publish(`${baseUrl}/redirect`);
+    const hopped = await originalFetch(relayed);
+    assert.equal(hopped.status, 200);
+    assert.equal(await hopped.text(), 'audio');
+
+    disposed = await entry('ECHO-Streaming').activate(streaming.ctx);
+    const resolved = await streaming.providers.get('sources/bilibili').resolve({
+      providerTrackId: 'BV1xx',
+      signal: AbortSignal.timeout(4000),
+    });
+    assert.equal(resolved.title, 'Bili Track');
+    const audioRes = await originalFetch(resolved.url);
+    assert.equal(audioRes.status, 200);
+    assert.equal(await audioRes.text(), 'audio');
+    disposed(); disposed = null;
+  } finally {
+    disposed?.();
+    streaming.close();
+    relay.close();
+    target.close();
+  }
+});

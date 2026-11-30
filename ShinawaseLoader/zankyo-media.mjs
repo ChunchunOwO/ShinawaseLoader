@@ -35,10 +35,38 @@ export async function createMediaRelay() {
         else await pipeline(createReadStream(stream.file, { start, end }), response, { signal: controller.signal });
         return;
       }
-      const timeout = setTimeout(() => controller.abort(), 10000);
-      const upstream = await fetch(stream.url, { method: request.method,
-        headers: { ...stream.headers, ...(range ? { Range: range } : {}) },
-        redirect: 'error', signal: controller.signal }).finally(() => clearTimeout(timeout));
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let currentUrl = stream.url instanceof URL ? stream.url : new URL(stream.url);
+      let currentHeaders = { ...stream.headers, ...(range ? { Range: range } : {}) };
+      let upstream;
+      try {
+        for (let hops = 0; hops <= 5; hops++) {
+          upstream = await fetch(currentUrl, {
+            method: request.method,
+            headers: currentHeaders,
+            redirect: 'manual',
+            signal: controller.signal,
+          });
+          if (![301, 302, 303, 307, 308].includes(upstream.status)) break;
+          const location = upstream.headers.get('location');
+          await upstream.body?.cancel();
+          if (!location || hops === 5) {
+            response.writeHead(502).end();
+            return;
+          }
+          const nextUrl = new URL(location, currentUrl);
+          if (!['http:', 'https:'].includes(nextUrl.protocol) || nextUrl.username || nextUrl.password) {
+            response.writeHead(502).end();
+            return;
+          }
+          if (nextUrl.origin !== currentUrl.origin) {
+            for (const key of Object.keys(currentHeaders)) {
+              if (/^(?:cookie|authorization|origin)$/iu.test(key)) delete currentHeaders[key];
+            }
+          }
+          currentUrl = nextUrl;
+        }
+      } finally { clearTimeout(timeout); }
       if (![200, 206, 416].includes(upstream.status)) {
         await upstream.body?.cancel();
         response.writeHead(upstream.status === 403 ? 403 : 502).end(); return;
