@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { Cipher, launchZankyo } from '../ShinawaseLoader/zankyo-session.mjs';
-import { detectEchoRuntime } from '../ShinawaseLoader/echo-runtime.mjs';
+import { detectEchoRuntime, readEchoReleaseVersion } from '../ShinawaseLoader/echo-runtime.mjs';
 import { ZankyoMods, packageFile } from '../ShinawaseLoader/zankyo-mods.mjs';
 import { validateManifest } from '../ShinawaseLoader/testing/validate.mjs';
 
@@ -184,4 +184,31 @@ test('native screen actions including toggles use the same UI lifecycle', async 
     await mods.events();
     assert.deepEqual(received, ['toggle/demo']);
   } finally { await mods.close(); }
+});
+
+test('formal Zankyo echo-release-version.txt overrides 0.1.0 PE/cargo placeholder version', () => {
+  const root = mkdtempSync(join(tmpdir(), 'shinawase-release-ver-'));
+  try {
+    const formalDir = join(root, 'formal');
+    const devDir = join(root, 'dev');
+    mkdirSync(formalDir);
+    mkdirSync(devDir);
+    const zankyo = join(formalDir, 'EchoZankyo.exe');
+    const dev = join(devDir, 'echo-gpui.exe');
+    writeFileSync(zankyo, 'ECHO_GPUI_SHINAWASE_API_V1');
+    writeFileSync(dev, 'ECHO_GPUI_SHINAWASE_API_V1');
+    writeFileSync(join(formalDir, 'echo-release-version.txt'), '26.12.01\n');
+    writeFileSync(join(devDir, 'echo-release-version.txt'), '26.12.01\n');
+    assert.equal(readEchoReleaseVersion(formalDir), '26.12.01');
+    const formal = detectEchoRuntime(zankyo, {
+      platform: 'win32',
+      probe: () => ({ stdout: '{"runtime":"gpui","protocol":1,"version":"0.1.0"}' }),
+    });
+    assert.equal(formal.version, '26.12.01');
+    const devBuild = detectEchoRuntime(dev, {
+      platform: 'win32',
+      probe: () => ({ stdout: '{"runtime":"gpui","protocol":1,"version":"26.11.27"}' }),
+    });
+    assert.equal(devBuild.version, '26.11.27');
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

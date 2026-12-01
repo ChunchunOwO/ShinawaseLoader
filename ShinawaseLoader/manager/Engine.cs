@@ -52,6 +52,43 @@ namespace Shinawase.Manager
         private bool selected;
         private string edition = "external";
 
+        private static readonly Regex ReleaseVersionPattern = new Regex(@"^\d{1,2}\.\d{1,2}\.\d{1,2}(?:-b\d+)?$", RegexOptions.CultureInvariant);
+
+        public static string ReadReleaseVersion(string root)
+        {
+            if (string.IsNullOrEmpty(root)) return null;
+            var file = Path.Combine(root, "echo-release-version.txt");
+            if (!File.Exists(file)) return null;
+            try
+            {
+                var info = new FileInfo(file);
+                if (info.Length <= 0 || info.Length > 64) return null;
+                var text = File.ReadAllText(file, Encoding.UTF8).Trim().TrimStart('\uFEFF');
+                return ReleaseVersionPattern.IsMatch(text) ? text : null;
+            }
+            catch { return null; }
+        }
+
+        public static string ResolveEchoVersion(string exePath, string root)
+        {
+            string pe = null;
+            try { pe = FileVersionInfo.GetVersionInfo(exePath).ProductVersion; } catch { }
+            var name = Path.GetFileName(exePath) ?? "";
+            var hasAsar = !string.IsNullOrEmpty(root) && File.Exists(Path.Combine(root, "resources", "app.asar"));
+            if (!hasAsar)
+            {
+                var release = ReadReleaseVersion(root);
+                if (release != null)
+                {
+                    var isFormalName = name.Equals("ECHO.exe", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("EchoZankyo.exe", StringComparison.OrdinalIgnoreCase);
+                    if (isFormalName || string.IsNullOrEmpty(pe) || pe.StartsWith("0.", StringComparison.Ordinal))
+                        return release;
+                }
+            }
+            return pe;
+        }
+
         public static EchoTarget FromExe(string exe)
         {
             var full = Paths.Full(exe);
@@ -64,7 +101,7 @@ namespace Shinawase.Manager
                 IsPlaytest = Discovery.IsPlaytest(full),
                 Rank = Discovery.RankOf(full),
             };
-            try { target.EchoVersion = FileVersionInfo.GetVersionInfo(full).ProductVersion; } catch { }
+            try { target.EchoVersion = ResolveEchoVersion(full, root); } catch { }
             target.Refresh();
             return target;
         }
@@ -81,7 +118,7 @@ namespace Shinawase.Manager
             var workshop = Json.TryReadObject(WorkshopState);
             var marked = workshop == null ? null : workshop.Str("edition");
             Edition = marked == "workshop" || marked == "external" ? marked : (!hasHost && workshop != null ? "workshop" : "external");
-            try { EchoVersion = FileVersionInfo.GetVersionInfo(ExePath).ProductVersion; } catch { }
+            try { EchoVersion = ResolveEchoVersion(ExePath, Root); } catch { }
             Raise("DetailText");
             Raise("Installed");
             Raise("Healthy");
@@ -1869,7 +1906,10 @@ namespace Shinawase.Manager
             if (!Directory.Exists(sourceDir)) return false;
             foreach (var stale in Directory.GetFiles(Path.GetDirectoryName(targetExe), Path.GetFileName(targetExe) + ".old-*")) Fs.TryDelete(stale);
             var hash = SourceHash(sourceDir);
-            if (hash == BuildInfo.SourceHash)
+            var targetInfo = LoaderVersionInfo.Read(Path.GetDirectoryName(sourceDir));
+            var versionMatches = targetInfo == null || string.IsNullOrEmpty(targetInfo.Version)
+                || string.Equals(targetInfo.Version, BuildInfo.Version, StringComparison.Ordinal);
+            if (hash == BuildInfo.SourceHash && versionMatches)
             {
                 if (Paths.Same(self, targetExe)) return false;
                 ReplaceExe(self, targetExe);

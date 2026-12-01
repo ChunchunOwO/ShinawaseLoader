@@ -84,7 +84,8 @@ $version = if (Test-Path -LiteralPath $versionFile) { [string](Get-Content -Raw 
 $hash = Get-ManagerSourceHash $Source
 if (-not $OutFile) {
   $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
-  $OutFile = Join-Path $base ("ShinawaseLoader\manager-build\" + $hash.Substring(0, 16) + '\ShinawaseManager.exe')
+  $safeVersion = ($version -replace '[^0-9A-Za-z._-]', '_')
+  $OutFile = Join-Path $base ("ShinawaseLoader\manager-build\" + $hash.Substring(0, 16) + '-' + $safeVersion + '\ShinawaseManager.exe')
 }
 $OutFile = [IO.Path]::GetFullPath($OutFile)
 

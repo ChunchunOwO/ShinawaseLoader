@@ -1866,7 +1866,7 @@ namespace Shinawase.Manager
             AboutVersion.Text = "Shinawase Manager " + BuildInfo.Version;
             AboutManager.Text = "v" + BuildInfo.Version;
             AboutInstalled.Text = current != null && current.Installed ? "v" + current.LoaderVersion : "—";
-            AboutRemote.Text = LatestVersion != null ? "v" + LatestVersion : "—";
+            AboutRemote.Text = RemoteVersion != null ? "v" + RemoteVersion : "—";
         }
 
         private async Task UninstallAsync()

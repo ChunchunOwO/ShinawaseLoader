@@ -9,7 +9,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { isZip, readZip } from './echomod-archive.mjs';
 import { copy as i18nCopy, normalizeLocale } from './i18n.mjs';
 import { PATCH_REVISION } from './echo-asar.mjs';
-import { detectEchoRuntime, nativeExecutableNames } from './echo-runtime.mjs';
+import { detectEchoRuntime, nativeExecutableNames, readEchoReleaseVersion } from './echo-runtime.mjs';
 import { launchZankyo } from './zankyo-session.mjs';
 import { ZankyoMods } from './zankyo-mods.mjs';
 import { ZankyoUi } from './zankyo-ui.mjs';
@@ -96,7 +96,7 @@ const readChoice = (items, hint) => new Promise((resolve) => {
 });
 
 const loaderDir = dirname(fileURLToPath(import.meta.url));
-const loaderVersion = '1.9.0.2';
+const loaderVersion = '1.9.0.3';
 const DEFAULT_MARKET_CATALOG_URL = 'https://echo.shiinasuki.com/mod-market/index.json';
 // Last verified Steam host. Do not treat FileVersion as an Electron ABI.
 // Isolated runtime tracks the installed asar/exe via runtime-sync.mjs.
@@ -2279,14 +2279,18 @@ const readEchoProduct = (exePath) => {
   const dir = dirname(exePath);
   const asar = join(resourcesDirForExecutable(exePath), 'app.asar');
   const versionFile = join(dir, 'version');
+  const releaseFile = join(dir, 'echo-release-version.txt');
   let cacheKey = '';
   const asarStat = statSync(asar, { throwIfNoEntry: false });
   if (asarStat) cacheKey += `|${asarStat.mtimeMs}|${asarStat.size}`;
   const versionStat = statSync(versionFile, { throwIfNoEntry: false });
   if (versionStat) cacheKey += `|${versionStat.mtimeMs}`;
+  const releaseStat = statSync(releaseFile, { throwIfNoEntry: false });
+  if (releaseStat) cacheKey += `|r:${releaseStat.mtimeMs}|${releaseStat.size}`;
   const cached = echoProductCache.get(exePath);
   if (cached?.key === cacheKey) return cached.value;
   const asarPackage = readAsarJson(asar, 'package.json');
+  const releaseVersion = !asarStat ? readEchoReleaseVersion(dir) : null;
   let electronVersion = null;
   try {
     const text = readFileSync(versionFile, 'utf8').trim();
@@ -2297,12 +2301,12 @@ const readEchoProduct = (exePath) => {
     || /\/ECHO NEXT\.app\/Contents\/MacOS\/ECHO$/i.test(String(exePath || '').replaceAll('\\', '/'));
   const value = {
     path: exePath,
-    product: asarPackage?.name || null,
-    version: asarPackage?.version || null,
-    edition: playtest ? 'playtest' : nextName ? 'next' : (asarPackage?.name || alignedEchoProduct),
+    product: asarPackage?.name || (releaseVersion ? 'echo-zankyo' : null),
+    version: asarPackage?.version || releaseVersion || null,
+    edition: playtest ? 'playtest' : nextName ? 'next' : (asarPackage?.name || (releaseVersion ? 'zankyo' : alignedEchoProduct)),
     electronVersion,
     alignedEchoVersion,
-    source: asarPackage ? 'asar-package.json' : (electronVersion ? 'version-file' : 'path'),
+    source: asarPackage ? 'asar-package.json' : (releaseVersion ? 'release-version-file' : (electronVersion ? 'version-file' : 'path')),
   };
   echoProductCache.set(exePath, { key: cacheKey, value });
   while (echoProductCache.size > 16) echoProductCache.delete(echoProductCache.keys().next().value);

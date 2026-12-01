@@ -387,6 +387,38 @@ test.after(() => {
   if (built) rmSync(built.dir, { recursive: true, force: true });
 });
 
+test('Manager resolves echo-release-version.txt for formal ECHO Zankyo builds without overriding Electron or explicit dev builds', { skip: !canBuild && 'needs Windows and the .NET Framework compiler', timeout: 120000 }, () => {
+  const { exe, dir } = buildOnce();
+  const root = tmp();
+  try {
+    const steam = join(root, 'steam');
+    const echo = join(root, 'echo-formal');
+    mkdirSync(steam, { recursive: true });
+    mkdirSync(echo, { recursive: true });
+    const compileStub = (outPath, versionAttr) => {
+      const src = `${outPath}.cs`;
+      writeFileSync(src, `[assembly: System.Reflection.AssemblyVersion("${versionAttr}")]\n[assembly: System.Reflection.AssemblyFileVersion("${versionAttr}")]\nclass P { static void Main() {} }\n`);
+      const builtStub = spawnSync(csc, ['/nologo', '/target:exe', `/out:${outPath}`, src], { encoding: 'utf8' });
+      assert.equal(builtStub.status, 0, builtStub.stderr || builtStub.stdout);
+    };
+    const formal = join(echo, 'ECHO.exe');
+    const zankyo = join(echo, 'EchoZankyo.exe');
+    const devBuild = join(echo, 'echo-gpui.exe');
+    compileStub(formal, '0.1.0.0');
+    compileStub(zankyo, '0.1.0.0');
+    compileStub(devBuild, '26.11.27.0');
+    writeFileSync(join(echo, 'echo-release-version.txt'), '26.12.01\r\n');
+    const detected = headless(exe, ['detect', '--echo', echo], { LOCALAPPDATA: dir, SHINAWASE_STEAM_ROOT: steam });
+    assert.equal(detected.status, 0);
+    const byName = Object.fromEntries(detected.lines.map((line) => [basename(line.exe), line]));
+    assert.equal(byName['ECHO.exe']?.echoVersion, '26.12.01');
+    assert.equal(byName['EchoZankyo.exe']?.echoVersion, '26.12.01');
+    assert.equal(byName['echo-gpui.exe']?.echoVersion, '26.11.27.0');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('manager sources stay C# 5 compatible', () => {
   const dir = join(repo, 'ShinawaseLoader', 'manager');
   for (const name of readdirSync(dir).filter((file) => file.endsWith('.cs'))) {

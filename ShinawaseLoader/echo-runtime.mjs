@@ -1,8 +1,21 @@
-import { existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { existsSync, statSync, openSync, readFileSync, readSync, closeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DARWIN_APP_NAMES, resourcesDirForExecutable } from './platform.mjs';
+
+const RELEASE_VERSION_PATTERN = /^\d{1,2}\.\d{1,2}\.\d{1,2}(?:-b\d+)?$/u;
+
+export function readEchoReleaseVersion(directory) {
+  if (!directory) return null;
+  const file = join(directory, 'echo-release-version.txt');
+  const stamp = statSync(file, { throwIfNoEntry: false });
+  if (!stamp?.isFile() || stamp.size <= 0 || stamp.size > 64) return null;
+  try {
+    const text = readFileSync(file, 'utf8').replace(/^\uFEFF/u, '').trim();
+    return RELEASE_VERSION_PATTERN.test(text) ? text : null;
+  } catch { return null; }
+}
 
 const cache = new Map();
 const marker = Buffer.from('ECHO_GPUI_SHINAWASE_API_V1');
@@ -44,7 +57,9 @@ export function detectEchoRuntime(executable, { probe = spawnSync, platform = pr
   for (const candidate of candidates) {
     const stamp = statSync(candidate, { throwIfNoEntry: false });
     if (!stamp?.isFile()) continue;
-    const token = `${stamp.size}:${stamp.mtimeMs}`;
+    const releaseFile = join(dirname(candidate), 'echo-release-version.txt');
+    const releaseStamp = statSync(releaseFile, { throwIfNoEntry: false });
+    const token = `${stamp.size}:${stamp.mtimeMs}:${releaseStamp?.size ?? 0}:${releaseStamp?.mtimeMs ?? 0}`;
     let result = cache.get(candidate);
     if (result?.token !== token || probe !== spawnSync) {
       // Only marked hosts promise a side-effect-free probe; older native builds
@@ -62,8 +77,16 @@ export function detectEchoRuntime(executable, { probe = spawnSync, platform = pr
         });
         let description;
         try { description = JSON.parse(String(output.stdout || '').trim()); } catch {}
-        result = { token, value: description?.runtime === 'gpui' && description.protocol === 1
-          ? { ...description, executable: candidate } : null };
+        let value = null;
+        if (description?.runtime === 'gpui' && description.protocol === 1) {
+          const releaseVersion = !existsSync(asar) ? readEchoReleaseVersion(dirname(candidate)) : null;
+          const formalExe = /^(?:ECHO|EchoZankyo)(?:\.exe)?$/iu.test(basename(candidate));
+          const version = releaseVersion && (formalExe || !description.version || /^0\./u.test(String(description.version)))
+            ? releaseVersion
+            : description.version;
+          value = { ...description, ...(version ? { version } : {}), executable: candidate };
+        }
+        result = { token, value };
       }
       cache.set(candidate, result);
       while (cache.size > 32) cache.delete(cache.keys().next().value);
