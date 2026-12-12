@@ -26,9 +26,13 @@ matching host and a real authorized session. Rebuild provider bundles with
 
 `node --test tests/zankyo-compat.test.mjs` executes legacy API entry source
 through the real `ZankyoMods` executor: playback units, SDK dispatch, persistent
-settings across executors, dual native pages, audio command forwarding, shared
-subscriptions, timer cleanup and incompatible renderer dependencies. It uses a
+settings across executors, dual native pages, flat Electron sidebar templates,
+button dispatch, normalized volume, playback order, shared audio subscriptions,
+slow listeners, timer cleanup and incompatible renderer dependencies. It uses a
 recorded command endpoint and is not native audio, provider or visual acceptance.
+`tests/zankyo-ui.test.mjs` also checks that background pages retain their latest
+content without republishing the visible screen. The module reload test in
+`tests/zankyo-examples.test.mjs` covers same-size edits and failure recovery.
 `tests/startup-splash.test.mjs` checks the inert legacy module, removal of older
 injected blocks and patch-revision migration; old saved opt-ins cannot show a card.
 

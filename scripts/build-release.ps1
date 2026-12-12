@@ -24,7 +24,7 @@ $loaderSource = Join-Path $ProjectRoot 'ShinawaseLoader'
 $loaderTarget = Join-Path $releaseRoot 'ShinawaseLoader'
 New-Item -ItemType Directory -Force -Path $loaderTarget | Out-Null
 Get-ChildItem -LiteralPath $loaderSource -Force |
-  Where-Object { $_.Name -notin @('node.exe', 'node_modules', 'modded-runtime', 'loader-state.json', 'loader-debug.log', 'Logs', 'backups', 'native-host.json', '.api-token') } |
+  Where-Object { $_.Name -notin @('node.exe', 'node_modules', 'modded-runtime', 'loader-state.json', 'loader-debug.log', 'Logs', 'backups', 'native-host.json', '.api-token', 'zankyo-settings') } |
   ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $loaderTarget $_.Name) -Recurse -Force }
 # node-gyp intermediates; the built addon (echo-native-host.node) is kept.
 Remove-Item -LiteralPath (Join-Path $loaderTarget 'native\build') -Recurse -Force -ErrorAction SilentlyContinue

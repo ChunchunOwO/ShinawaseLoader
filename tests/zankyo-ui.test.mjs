@@ -80,6 +80,28 @@ function fixture() {
   return { ui, calls, screens, event, preferences };
 }
 
+test('background page updates retain the latest content without republishing the visible screen', async () => {
+  const { ui, event, screens } = fixture();
+  try {
+    await ui.start();
+    const render = (text, label = 'Status') => ui.registerPage('demo', {
+      id: 'audio', label, body: { kind: 'text', text },
+    });
+    render('Idle');
+    const count = screens.length;
+    render('Playing');
+    assert.equal(screens.length, count);
+    render('Playing', 'Now playing');
+    assert.equal(screens.at(-1).navigation.at(-1).label, 'Now playing');
+    await event('navigate/demo/audio');
+    assert.equal(screens.at(-1).body.children[0].text, 'Playing');
+    render('Paused');
+    assert.equal(screens.at(-1).body.children[0].text, 'Paused');
+    ui.registerPage('demo', null);
+    assert.equal(screens.at(-1).page, 'mods');
+  } finally { ui.close(); }
+});
+
 test('native Loader exposes original pages, settings and real operations', async () => {
   const { ui, calls, screens, event, preferences } = fixture();
   await ui.start();

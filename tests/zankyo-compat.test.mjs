@@ -21,6 +21,11 @@ function fixture() {
     const { method: command, input } = params;
     if (command === 'playback.get') return structuredClone(state);
     if (command === 'playback.getCurrentTrack') return structuredClone(track);
+    if (command === 'audio.output.getStatus') return {
+      configured: { device: { id: 'usb', name: 'USB' } },
+      active: { name: 'USB', mode: 'exclusive', hardwareSampleRate: 96000, channels: 2 },
+    };
+    if (command === 'audio.output.listDevices') return [{ id: 'usb', name: 'USB', isDefault: true }];
     if (command === 'queue.get') {
       const items = [1, 2].slice(0, input.limit).map(occurrence => ({
         title: track.title, artist: track.artist, catalog: track.catalog,
@@ -90,6 +95,109 @@ test('an unchanged Electron API entry executes on GPUI, persists settings and ma
     assert.equal((await restarted.sync([legacy]))[0].state, 'loaded');
     assert.deepEqual(f.messages, ['loaded 1', 'loaded 2'], 'settings survive a fresh executor');
   } finally { await restarted?.close(); await f.close(); }
+});
+
+test('legacy audio subscribers share output reads, use seconds and normalized volume, and stop on disable', async () => {
+  const f = fixture();
+  try {
+    const source = `
+      const audio = window.echo.audio;
+      const [device] = await audio.listDevices();
+      const s = await echoExternalMod.sdk.call('audio.getStatus');
+      if (device.id !== 'usb' || s.actualDeviceSampleRate !== 96000 || s.volume !== 0.7) throw Error('bad audio');
+      return audio.onStatus(next => {
+        echoExternalMod.toast(next.currentTrackTitle + ':' + next.positionSeconds);
+        next.positionSeconds = 0;
+      });
+    `;
+    const packages = [f.pkg('audio.one', source), f.pkg('audio.two', source)];
+    const results = await f.mods.sync(packages);
+    assert.deepEqual(results.map(row => row.state), ['loaded', 'loaded']);
+    f.calls.length = 0;
+    f.session.connected = true;
+    await f.mods.events();
+    assert.equal(f.calls.filter(c => c.params?.method === 'audio.output.getStatus').length, 1);
+    await f.mods.events();
+    assert.deepEqual(f.messages, ['Song:12.5', 'Song:12.5']);
+    await f.mods.sync([]);
+    f.calls.length = 0;
+    await f.mods.events();
+    assert.deepEqual(f.calls.map(c => c.method), ['ui.events']);
+  } finally { await f.close(); }
+});
+
+test('a slow Electron listener keeps only its latest pending snapshot and does not stall other listeners', async () => {
+  const f = fixture();
+  const gate = Promise.withResolvers();
+  try {
+    await f.mods.sync([f.pkg('slow', '')]);
+    const { audio } = f.mods.running.get('slow').compat.context.echo;
+    const slow = [], fast = [];
+    audio.onStatus(async s => { slow.push(s.positionSeconds); await gate.promise; });
+    audio.onStatus(s => fast.push(s.positionSeconds));
+    f.session.connected = true;
+    for (const position of [1, 2, 3]) {
+      f.state.position = position;
+      await f.mods.events();
+    }
+    assert.deepEqual(fast, [1, 2, 3]);
+    assert.deepEqual(slow, [1]);
+    gate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(slow, [1, 3]);
+  } finally { gate.resolve(); await f.close(); }
+});
+
+test('Electron main-window controls translate transport, order and volume without forwarding arbitrary actions', async () => {
+  const f = fixture();
+  try {
+    const pkg = f.pkg('remote', `
+      const send = window.echo.playback.controlMainWindow;
+      await send({type:'playPause'});
+      await send({type:'setVolume', volume:0.375});
+      await send({type:'seek', positionSeconds:42});
+      await send({type:'setPlaybackOrder', mode:'repeat-one'});
+    `);
+    assert.equal((await f.mods.sync([pkg]))[0].state, 'loaded');
+    const send = f.mods.running.get('remote').compat.context.echo.playback.controlMainWindow;
+    await assert.rejects(send({ type:'setVolume', volume:21 }), /invalid_volume/);
+    await assert.rejects(send({ type:'setMode' }), /requires_port/);
+    assert.deepEqual(f.calls.filter(c => c.params?.method === 'playback.control').map(c => c.params.input), [
+      {action:'toggle'}, {action:'setVolume', volume:38}, {action:'seek', seconds:42}, {action:'setMode', mode:'RepeatOne'},
+    ]);
+  } finally { await f.close(); }
+});
+
+test('unmodified Electron sidebar format maps text and click handlers to native nodes and retires old actions', async () => {
+  const f = fixture();
+  try {
+    const pkg = f.pkg('old.sidebar', `
+      return echoExternalMod.sidebar.register({
+        label: 'Player',
+        render(root, context) {
+          root.innerHTML = '<h2 style="margin:0">A &amp; B</h2><p>Ready</p><button id="play">Play</button>';
+          root.querySelector('#play').onclick = () => {
+            context.toast(context.id);
+            root.textContent = 'Done';
+          };
+          return () => context.toast('closed');
+        }
+      });
+    `);
+    const row = (await f.mods.sync([pkg]))[0];
+    assert.equal(row.state, 'loaded', row.error);
+    const { body, onAction } = f.pages.get('old.sidebar/main');
+    assert.deepEqual(body.children.map(n => n.text), ['A & B', 'Ready', 'Play']);
+    await onAction(body.children[2].action);
+    assert.equal(f.pages.get('old.sidebar/main').body.text, 'Done');
+    await onAction(body.children[2].action);
+    await f.mods.sync([]);
+    assert.deepEqual(f.messages, ['old.sidebar', 'closed']);
+    assert.equal(f.pages.size, 0);
+    const bad = f.pkg('old.unsupported', `echoExternalMod.sidebar.register({ label: 'Bad', html: '<img onerror="run()">' });`);
+    assert.equal((await f.mods.sync([bad]))[0].state, 'incompatible');
+    assert.equal(f.pages.size, 0);
+  } finally { await f.close(); }
 });
 
 test('a dual UI descriptor uses native controls, action fields and existing audio commands', async () => {

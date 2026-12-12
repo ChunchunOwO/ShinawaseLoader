@@ -81,8 +81,22 @@ declare const echoExternalMod: {
       getSettings(): Promise<Record<string, unknown>>;
       setSettings(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
     };
+    audio: {
+      getStatus(): Promise<Record<string, unknown>>;
+      onStatus(handler: (status: Record<string, unknown>) => void | Promise<void>): () => void;
+      listDevices(): Promise<Array<{
+        id: string; name: string; index: number; isDefault: boolean; outputMode: string;
+        sampleRate: null; sharedDeviceSampleRate: null;
+      }>>;
+    };
     playback: {
       getStatus(): Promise<Record<string, unknown>>;
+      controlMainWindow(request:
+        | { type: 'play' | 'pause' | 'playPause' | 'stop' | 'previous' | 'next' }
+        | { type: 'seek'; positionSeconds: number }
+        | { type: 'setVolume'; volume: number }
+        | { type: 'setPlaybackOrder'; mode: 'sequential' | 'shuffle' | 'repeat-one' }
+      ): Promise<void>;
       play(): Promise<unknown>;
       pause(): Promise<unknown>;
       stop(): Promise<unknown>;
@@ -124,7 +138,15 @@ declare const echoExternalMod: {
     status(): Promise<Record<string, unknown>>;
   };
   sidebar: {
-    register(page: { id?: string; label: string; native: ShinawasePageNode }): () => void;
+    register(page: { id?: string; label: string } & (
+      | { native: ShinawasePageNode }
+      | { html: string }
+      | { render(root: {
+          textContent: string;
+          innerHTML: string;
+          querySelector(selector: 'button' | `#${string}`): { onclick: (() => unknown) | null } | null;
+        }, context: Pick<typeof echoExternalMod, 'id' | 'manifest' | 'config' | 'echo' | 'assetUrl' | 'loadAsset' | 'toast'>): void | (() => void) }
+    )): () => void;
   };
   loaderSettings: {
     get(): Promise<Record<string, unknown>>;

@@ -90,7 +90,10 @@ queues contain stable provider references and tokenized media addresses.
 `dataRoot` is a package-owned persistent directory; `timers` retire with the
 package. `importModule(relativePath)` loads package-local CJS or MJS after real
 path validation. CJS dependencies and directly imported MJS files participate
-in reload fingerprints. Bundle transitive MJS dependencies into that module
+in reload checks. The watcher compares resolved paths, file identity, size,
+change and modification timestamps, manifest and config. It avoids reading
+unchanged bundles. On filesystems with coarse timestamps, a same-size edit
+may require disabling and enabling the Mod. Bundle transitive MJS dependencies into that module
 when they must reload together. `importDependency(name)` accesses installed
 Loader dependencies or Node built-ins in the same full-trust process.
 
@@ -171,8 +174,9 @@ the card in older matching GPUI hosts. The Zankyo experimental notice still appe
 
 The compatibility layer lives in `zankyo-compat.mjs` in the Loader. GPUI does
 not run an Electron renderer, a browser or a simulated DOM. API-only async
-renderer entries can run unchanged. A legacy dependency on `main`, `native`,
-`nativeShell`, the sandboxed Plugin VM, HTML or CSS requires a native port.
+renderer entries and simple sidebar templates can run unchanged. A legacy
+dependency on `main`, `native`, `nativeShell`, the sandboxed Plugin VM,
+document access or an HTML/CSS entry file requires a native port.
 Use `sdk.list()` and feature detection: this is an implemented subset, not the
 complete Electron preload contract.
 `extend` is `null`; DOM replacement/CSS hooks require the native view interfaces.
@@ -180,8 +184,17 @@ complete Electron preload contract.
 - `echo` and the scoped `window.echo` expose `app.getSettings/setSettings` for
   GPUI preference keys and playback `getStatus`, `play`, `pause`, `stop`, `seek`,
   `setRepeatMode`, `playMediaItem`, `playLocalFile` and `onStatus`. Status uses
-  Electron's `positionMs` / `durationMs`; calls retain Core validation. The
+  Electron's `positionMs` / `durationMs` and normalized volume (0–1).
+  `playback.controlMainWindow({type, ...})` accepts play, pause, playPause,
+  stop, previous, next, seek (positionSeconds), setVolume (volume, 0–1) and
+  setPlaybackOrder (mode: sequential, shuffle, repeat-one). The
   native preference key set may differ from Electron's. Unknown keys fail.
+- `echo.audio.getStatus()` and `onStatus(handler)` report transport state,
+  track identity, seconds, rate, normalized volume and available output
+  information. Device names and rates may be absent when idle. This is a
+  subset of AudioStatus; no native diagnostics or file path is exposed.
+  `listDevices()` uses GPUI device IDs and list indices. Enumeration does
+  not supply sample rates. Select an output by native ID via the registry.
 - `player` provides the same basic controls, next/previous, `status()` in
   seconds, `playback()` returning the playback API, queue submission/append,
   replacement, clearing and supported `command()` actions. `queue()` is a
@@ -201,9 +214,20 @@ complete Electron preload contract.
   A dual UI descriptor may keep `html` / `render` beside `native`; Electron
   uses its existing UI while GPUI selects the native descriptor. Native page
   actions use `zankyo.ui.onAction(action, fields)`.
+- Without `native`, the Loader accepts simple `html` or synchronous
+  `render(root, context)` pages at registration. Assign `root.textContent`
+  or flat `root.innerHTML` with headings, p, span, div, br and button.
+  Use `root.querySelector('button')` or `root.querySelector('#id')` and
+  assign `.onclick` during render. Buttons receive no DOM event. Return a
+  cleanup function to release subscriptions. Markup is limited to 32,768
+  characters and 128 nodes. Styles are ignored. Nested HTML, inline event
+  attributes, scripts and general DOM operations require a native page.
 
 Playback listeners share one host snapshot per polling cycle and read only
-when subscribed. Disabling/reloading or failed initialization retires page
+when subscribed. Audio subscribers share one extra output read. Slow
+listeners receive only the latest pending status after completion. Updates
+to another page's body are retained locally until navigation.
+Disabling/reloading or failed initialization retires page
 registrations, listeners and scoped timers; late calls through that Mod's
 context reject after retirement. These entries are full-trust Node code and
 can deliberately bypass scoped helpers. This is not process isolation.

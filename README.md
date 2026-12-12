@@ -59,7 +59,7 @@ Windows 安装程序会扫描 Steam 库定位 `ECHO.exe` / `ECHO Steam.exe`（�
 
 这里的 `gpui.entry` 使用 ECHO 的标准插件接口，与上面的外部 Shinawase `zankyo.entry` 接口分别加载。包可以同时包含 Electron 和 GPUI 入口。加载优先级为 `zankyo.entry`、`gpui.entry`、旧 JavaScript 入口的 API 兼容运行；旧版 DOM/CSS/React 界面仍需要原生适配。外部面板将只有标准 GPUI 入口的已启用包标为 `gpui-plugin`，需要在 ECHO 插件页安装、授权和启用；该状态不代表外部 Loader 已加载它。Zankyo 原生 Mods 和市场页提供 Electron、标准 GPUI、外部 Zankyo 筛选；双端包会出现在各自支持的筛选中。筛选依赖目录声明，不代表对应功能已经实播验收。
 
-旧 JavaScript Mod 的 `echo` 播放控制、`player`、SDK 方法发现、独立设置、包内资源读取、网络代理及提示可通过 Loader 的兼容层运行。侧栏可在原有 `html` / `render` 旁增加 `native` 描述，分别用于 Electron 和 GPUI；卡片显示实际选中的运行方式。DOM、Electron 主进程和旧原生 ABI 依赖会明确标为 `incompatible`。兼容子集及限制见 [SDK](ShinawaseLoader/SDK.md#electron-api-compatibility-on-zankyo)。
+旧 JavaScript Mod 可通过兼容层读取音频状态、订阅变化、列出输出设备、控制主窗口播放，也可使用 `player`、SDK 方法发现、独立设置、包内资源、网络代理和提示。侧栏可直接转换简单的 `html` 或同步 `render`，支持标题、文本及绑定了 `onclick` 的按钮。复杂页面可在原有描述旁增加 `native`，由 GPUI 优先使用。依赖完整 DOM、Electron 主进程或旧原生 ABI 的模组仍需移植。具体限制见 [SDK](ShinawaseLoader/SDK.md#electron-api-compatibility-on-zankyo)。
 
 原生页面、视图覆盖、输出设备、DSP 和音频分析的业务逻辑均由独立 Mod / Loader 实现，GPUI 仅提供通用渲染和命令接口。修改解码器、设备后端或实时 PCM 链路仍需对应 Audio Host 的原生实现；UI 进程扩展不能直接替代音频宿主。标准 GPUI 的流媒体 / MV 包与外部 Mod 兼容层分别维护，不能以包存在代替真实播放验收。
 
@@ -89,7 +89,7 @@ Windows 安装程序会扫描 Steam 库定位 `ECHO.exe` / `ECHO Steam.exe`（�
 - **ECHO MV**：启用后，在「设置 → 歌词设置 → 显示与字体 → MV 来源」选择「ECHO MV · 哔哩哔哩」。歌词页支持自动匹配和手动选片。在插件页设置最高画质，可选填自己的 SESSDATA。
 - **ECHO Streaming**：启用后，可从原生插件页或 F4 全局搜索中选择网易云音乐，搜索歌曲、浏览歌单、播放或加入队列。插件按歌曲 ID 提供歌词。连接个人账号后可查看自己的歌单和每日推荐，音质与可播放范围由服务端和账号权益决定。个人 MUSIC_U 通过插件设置保存到宿主凭据存储。
 
-其他 Mod 可以沿用模板的 `gpui.entry` 声明。歌词白盒仍使用 Electron 入口。
+其他标准插件可以沿用模板的 `gpui.entry` 声明。歌词白盒保留 Electron 入口，在 Zankyo 上通过 Shinawase 的 `zankyo.entry` 运行。三款外部 Mod 的安装和能力范围见[移植说明](examples/ZANKYO-PORTS.md)。
 
 ### 一键安装器（推荐）
 

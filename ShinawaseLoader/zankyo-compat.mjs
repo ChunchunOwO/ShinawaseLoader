@@ -1,18 +1,20 @@
 import { readFile, stat } from 'node:fs/promises';
+import { registerLegacyPage } from './zankyo-page.mjs';
 
 export function unsupportedElectron(surface) {
   return new Error(`electron_mod_requires_port: ${surface}; use zankyo.entry and native GPUI controls`);
 }
 
-// Only real host operations are exposed. There is no simulated DOM or Electron.
-// shortcut: API-only compatibility; add mappings when a legacy API has a native host equivalent.
-export function electronContext({ id, directory, packageFile, zankyo, request, settings, toast, log, baseUrl }) {
+// Legacy scripts use Loader-owned services and native host operations.
+export function electronContext({ id, manifest, config, directory, packageFile, zankyo, request, settings, toast, log, baseUrl }) {
   let playback;
   let current;
   let hostState;
   let queue = null;
   let closed = false;
-  const listeners = new Set();
+  const listeners = new Map();
+  const audioListeners = new Map();
+  let lastAudio;
   const settingsListeners = new Set();
   const disposers = new Set();
   const timers = new Set();
@@ -27,10 +29,74 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
     currentTrackId: track?.catalog?.id ?? track?.reference?.track?.providerTrackId ?? null,
     positionMs: Math.round(state.position * 1000),
     durationMs: Math.round(state.duration * 1000),
-    volume: state.volume,
+    volume: state.volume / 100,
     playbackGeneration: track?.sequence,
     filePath: null,
   });
+  const audioStatus = ({ state, track }, output) => {
+    const { active, configured } = output;
+    const { state: transport, volume, currentTrackId, playbackGeneration } = status({ state, track });
+    return {
+      state: transport, volume, currentTrackId, playbackGeneration, currentFilePath: null,
+      currentTrackTitle: track?.title ?? state.title, currentTrackArtist: track?.artist ?? state.artist,
+      currentTrackAlbum: track?.reference?.track?.album ?? null,
+      positionSeconds: state.position, durationSeconds: state.duration, playbackRate: state.rate,
+      outputDeviceId: configured?.device?.id ?? null,
+      outputDeviceName: active?.name ?? configured?.device?.name ?? null,
+      outputMode: active?.mode ?? configured?.mode, outputBackend: active?.backend ?? null,
+      channels: active?.channels ?? null, actualDeviceSampleRate: active?.hardwareSampleRate ?? null,
+      automaticOutputEnabled: configured?.automatic,
+    };
+  };
+  const subscribe = group => handler => {
+    assertOpen();
+    if (typeof handler !== 'function' || group.size >= 128) throw new Error('invalid_status_listener');
+    if (!group.has(handler)) group.set(handler, { busy: false });
+    return track(() => group.delete(handler));
+  };
+  const notify = (group, data) => {
+    for (const [listener, slot] of [...group]) {
+      slot.latest = data;
+      if (slot.busy) continue;
+      slot.busy = true;
+      // A slow Mod must not block UI events or accumulate one callback per tick.
+      void (async () => {
+        while (slot.latest && !closed && group.get(listener) === slot) {
+          const value = slot.latest;
+          slot.latest = null;
+          try { await listener(structuredClone(value)); }
+          catch (error) { log('status listener', error?.message); }
+        }
+        slot.busy = false;
+      })();
+    }
+  };
+  const mainWindowControl = async request => {
+    assertOpen();
+    const { type, volume, positionSeconds, mode } = request || {};
+    let input;
+    switch (type) {
+      case 'play': input = { action: 'resume' }; break;
+      case 'playPause': input = { action: 'toggle' }; break;
+      case 'pause': case 'stop': case 'next': case 'previous': input = { action: type }; break;
+      case 'seek':
+        if (!Number.isFinite(positionSeconds) || positionSeconds < 0) throw new Error('invalid_seek');
+        input = { action: 'seek', seconds: positionSeconds };
+        break;
+      case 'setVolume':
+        if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('invalid_volume');
+        input = { action: 'setVolume', volume: Math.round(volume * 100) };
+        break;
+      case 'setPlaybackOrder': {
+        const modes = { sequential: 'Sequential', shuffle: 'Shuffle', 'repeat-one': 'RepeatOne' };
+        if (!Object.hasOwn(modes, mode)) throw new Error('invalid_playback_order');
+        input = { action: 'setMode', mode: modes[mode] };
+        break;
+      }
+      default: throw unsupportedElectron(`controlMainWindow ${type}`);
+    }
+    await zankyo.core('playback.control', input);
+  };
   const acceptSnapshot = async value => {
     const { state, track } = value;
     if (!queue || queue.queueId !== state.queueId) queue = await zankyo.core('queue.get', { limit: 256 });
@@ -78,8 +144,25 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
       getSettings: () => { assertOpen(); return zankyo.settings.get(); },
       setSettings: async patch => { assertOpen(); await zankyo.settings.set(patch); return zankyo.settings.get(); },
     },
+    audio: {
+      getStatus: async () => {
+        assertOpen();
+        const [value, output] = await Promise.all([snapshot(), zankyo.core('audio.output.getStatus')]);
+        return audioStatus(value, output);
+      },
+      onStatus: subscribe(audioListeners),
+      listDevices: async () => {
+        assertOpen();
+        const devices = await zankyo.core('audio.output.listDevices');
+        return devices.map(({ id, name, isDefault, dedicatedMode }, index) => ({
+          id, name, isDefault, index, outputMode: dedicatedMode || 'shared',
+          sampleRate: null, sharedDeviceSampleRate: null,
+        }));
+      },
+    },
     playback: {
       getStatus,
+      controlMainWindow: mainWindowControl,
       play: () => control('resume'),
       pause: () => control('pause'),
       stop: () => control('stop'),
@@ -87,12 +170,7 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
       setRepeatMode: mode => control('setRepeat', { mode }),
       playMediaItem: ({ item, ...options }) => submit([item], 'play', options),
       playLocalFile: ({ trackId, ...options }) => submit([{ trackId }], 'play', options),
-      onStatus: handler => {
-        assertOpen();
-        if (typeof handler !== 'function' || listeners.size >= 128) throw new Error('invalid_status_listener');
-        listeners.add(handler);
-        return track(() => listeners.delete(handler));
-      },
+      onStatus: subscribe(listeners),
     },
   };
   const publicPath = path => {
@@ -217,7 +295,12 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
     sidebar: {
       register: page => {
         assertOpen();
-        if (!page?.native) throw unsupportedElectron('sidebar HTML/render; supply a native page descriptor');
+        if (!page?.native) {
+          if (!page || typeof page.label !== 'string') throw unsupportedElectron('sidebar descriptor');
+          return track(registerLegacyPage(zankyo.ui, page, {
+            id, manifest, config, echo, assetUrl: context.assetUrl, loadAsset: context.loadAsset, toast: context.toast,
+          }));
+        }
         const remove = zankyo.ui.page(page.id || 'main', { label: page.label, body: page.native });
         return track(remove);
       },
@@ -229,17 +312,21 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
   window.window = window;
   return {
     context, window,
-    get needsStatus() { return !closed && listeners.size > 0; },
-    async poll(read = snapshot) {
+    get needsStatus() { return !closed && (listeners.size > 0 || audioListeners.size > 0); },
+    get needsAudio() { return !closed && audioListeners.size > 0; },
+    async poll(value, output) {
       if (!this.needsStatus) return;
-      const value = await read();
       const next = status(value);
-      if (closed) return;
       const changed = JSON.stringify(next) !== JSON.stringify(playback);
       await acceptSnapshot(value);
-      if (!changed) return;
-      for (const listener of [...listeners]) {
-        try { await listener(structuredClone(next)); } catch (error) { log('status listener', error.message); }
+      if (changed) notify(listeners, next);
+      if (output && this.needsAudio) {
+        const audio = audioStatus(value, output);
+        const key = JSON.stringify(audio);
+        if (lastAudio !== key) {
+          lastAudio = key;
+          notify(audioListeners, audio);
+        }
       }
     },
     async initialize() {
@@ -259,6 +346,7 @@ export function electronContext({ id, directory, packageFile, zankyo, request, s
       }
       disposers.clear();
       listeners.clear();
+      audioListeners.clear();
       settingsListeners.clear();
     },
   };

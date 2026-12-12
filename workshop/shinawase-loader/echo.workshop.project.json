@@ -6,7 +6,7 @@
   "previewFile": "preview.png",
   "visibility": "private",
   "description": "ShinawaseLoader for ECHO: a community external Mod loader. Subscribe, enable it and approve full system access; it installs the Loader into the ECHO folder and restarts ECHO in an isolated runtime that loads Mods (Streaming, MV, Lyrics Match and Mod Market). The stock ECHO executable and app.asar are never modified. Source: https://github.com/ChunchunOwO/ShinawaseLoader",
-  "changeNote": "ShinawaseLoader 1.9.0.3: fix formal ECHO Zankyo (echo-release-version.txt) vs dev build version display, keep Manager build/remote versions aligned.",
+  "changeNote": "ShinawaseLoader 1.9.0.4: faster Zankyo reload checks, background page updates and Electron compatibility for simple sidebars, audio status and playback controls.",
   "tags": [
     "Sandboxed Plugin"
   ]

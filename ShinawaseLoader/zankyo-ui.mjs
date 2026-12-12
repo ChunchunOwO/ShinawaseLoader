@@ -265,13 +265,19 @@ export class ZankyoUi {
     return { ...mod, ...result.mod, readme: result.readme || '', canManage: result.canManage || mod.canManage };
   }
   registerPage(owner, descriptor, onAction) {
+    if (this.closed) return;
     if (!descriptor) {
+      const count = this.pages.size;
       for (const [id, page] of this.pages) if (page.owner === owner) this.pages.delete(id);
+      if (this.pages.size === count) return;
     } else {
       const id = owner + '/' + descriptor.id;
-      if (descriptor.remove) this.pages.delete(id);
+      if (descriptor.remove) {
+        if (!this.pages.delete(id)) return;
+      }
       else {
-        if (this.pages.size >= 64 && !this.pages.has(id)) throw new Error('Native page limit (64)');
+        const previous = this.pages.get(id);
+        if (this.pages.size >= 64 && !previous) throw new Error('Native page limit (64)');
         const body = structuredClone(descriptor.body);
         const bind = node => {
           if (node.kind === 'markdown') Object.assign(node, nativeMarkdown(node.text), { text: '' });
@@ -281,6 +287,7 @@ export class ZankyoUi {
         };
         bind(body);
         this.pages.set(id, { id, owner, label: descriptor.label, body, onAction });
+        if (previous && previous.label === descriptor.label && id !== this.page) return;
       }
     }
     if (!['loader', 'mods', 'market', ...this.pages.keys()].includes(this.page)) this.page = 'mods';

@@ -30,7 +30,7 @@ try {
   $loaderTarget = Join-Path $stage 'ShinawaseLoader'
   New-Item -ItemType Directory -Force -Path $loaderTarget | Out-Null
   Get-ChildItem -LiteralPath $LoaderSource -Force |
-    Where-Object { $_.Name -notin @('node.exe', 'node_modules', 'modded-runtime', 'loader-state.json', 'loader-debug.log', 'Logs', 'backups', 'native-host.json', '.api-token', 'ShinawaseManager.exe') } |
+    Where-Object { $_.Name -notin @('node.exe', 'node_modules', 'modded-runtime', 'loader-state.json', 'loader-debug.log', 'Logs', 'backups', 'native-host.json', '.api-token', 'ShinawaseManager.exe', 'zankyo-settings') } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $loaderTarget $_.Name) -Recurse -Force }
   Remove-Item -LiteralPath (Join-Path $loaderTarget 'native\build') -Recurse -Force -ErrorAction SilentlyContinue
   $packagesTarget = Join-Path $stage 'examples\packages'

@@ -194,8 +194,14 @@ test('CJS package dependencies reload after edits, including recovery from a fai
     writeFileSync(join(root, 'entry.js'), "const mod=await echoExternalMod.importModule('child.cjs'); await echoExternalMod.zankyo.core('value',mod);");
     writeFileSync(join(root, 'child.cjs'), 'module.exports={version:1};');
     assert.equal((await mods.sync([pkg]))[0].state, 'loaded');
+    writeFileSync(join(root, 'child.cjs'), 'module.exports={version:3};');
+    await mods.sync([pkg]);
+    assert.equal(calls.filter(([method]) => method === 'core.call').at(-1)[1].input.version, 3, 'same-size edit');
     writeFileSync(join(root, 'child.cjs'), 'throw new Error("broken module");');
     assert.equal((await mods.sync([pkg]))[0].state, 'error');
+    const before = calls.length;
+    assert.equal((await mods.sync([pkg]))[0].state, 'error');
+    assert.equal(calls.length, before, 'a failed dependency is not run again until it changes');
     writeFileSync(join(root, 'child.cjs'), 'module.exports={version:2};');
     assert.equal((await mods.sync([pkg]))[0].state, 'loaded');
     assert.equal(calls.filter(([method]) => method === 'core.call').at(-1)[1].input.version, 2);

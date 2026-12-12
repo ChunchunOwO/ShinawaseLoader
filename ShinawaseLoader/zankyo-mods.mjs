@@ -14,9 +14,12 @@ const runtimeRequire = createRequire(import.meta.url);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 export function packageFile(directory, file) {
+  return resolveFile(realpathSync.native(directory), file);
+}
+
+function resolveFile(root, file) {
   if (typeof file !== 'string' || !file || isAbsolute(file)) throw new Error('gpui_invalid_package_path');
-  const root = realpathSync(directory);
-  const target = realpathSync(resolve(root, file));
+  const target = realpathSync.native(resolve(root, file));
   const rel = relative(root, target);
   if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('gpui_package_path_escape');
   return target;
@@ -96,11 +99,15 @@ export class ZankyoMods {
       }
       const subscribers = [...this.running.values()].filter(mod => mod.compat?.needsStatus);
       if (subscribers.length) {
-        const [state, track] = await Promise.all([
+        const [state, track, output] = await Promise.all([
           this.session.call('core.call', { method: 'playback.get', input: {} }),
           this.session.call('core.call', { method: 'playback.getCurrentTrack', input: {} }),
+          subscribers.some(mod => mod.compat.needsAudio)
+            ? this.session.call('core.call', { method: 'audio.output.getStatus', input: {} })
+              .catch(error => { this.log('WARN', error.message); })
+            : null,
         ]);
-        for (const mod of subscribers) await mod.compat.poll(async () => ({ state, track }));
+        for (const mod of subscribers) await mod.compat.poll({ state, track }, output);
       }
     } finally { this.polling = false; }
   }
@@ -187,28 +194,33 @@ export class ZankyoMods {
         if (!native && (manifest.main || manifest.native || manifest.nativeShell || (kind === 'plugin' && manifest.apiVersion))) {
           throw unsupportedElectron('Electron main/native dependency or sandboxed Plugin VM');
         }
-        const entry = packageFile(directory, native ? manifest.zankyo.entry : legacyEntry);
+        const root = realpathSync.native(directory);
+        const entry = resolveFile(root, native ? manifest.zankyo.entry : legacyEntry);
         if (!native && (['html', 'css'].includes(manifest.entryType) || !['.js', '.mjs', '.cjs'].includes(extname(entry).toLowerCase()))) {
           throw unsupportedElectron('HTML/CSS renderer entry');
         }
-        const source = readFileSync(entry, 'utf8');
-        dependencies = this.running.get(id)?.dependencies || this.failures.get(id)?.dependencies || new Set();
-        const fingerprint = () => {
-          const hash = createHash('sha256').update(source).update(JSON.stringify([manifest, config]));
-          for (const file of [...dependencies].sort()) hash.update(file).update(readFileSync(packageFile(directory, file)));
-          return hash.digest('hex');
-        };
-        signature = fingerprint();
+        const previous = this.running.get(id);
         const failure = this.failures.get(id);
+        dependencies = previous?.dependencies || failure?.dependencies || new Set();
+        // Keep the five-second watch independent of bundle size. Resolve paths on every pass.
+        const stamp = path => {
+          const info = statSync(path, { bigint: true });
+          return [path, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String);
+        };
+        const entryStamp = stamp(entry);
+        const fingerprint = () => JSON.stringify([manifest, config, entryStamp,
+          ...Array.from(dependencies, file => stamp(resolveFile(root, file)))]);
+        signature = fingerprint();
         if (failure?.signature === signature) {
           row.state = failure.state;
           row.error = failure.error;
           continue;
         }
         this.failures.delete(id);
-        const previous = this.running.get(id);
         if (previous?.signature === signature) { row.state = 'loaded'; continue; }
         if (previous) await this.disposeNow(id);
+        dependencies = new Set();
+        const source = readFileSync(entry, 'utf8');
         const handlers = new Set();
         let active = true;
         const call = (method, params) => {
@@ -221,7 +233,7 @@ export class ZankyoMods {
         const require = createRequire(entry);
         const retireModules = () => {
           for (const file of Object.keys(require.cache)) {
-            const rel = relative(realpathSync(directory), file);
+            const rel = relative(root, file);
             if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)) delete require.cache[file];
           }
         };
@@ -280,7 +292,7 @@ export class ZankyoMods {
           },
         };
         const compat = electronContext({
-          id, directory, packageFile, zankyo, baseUrl: this.baseUrl,
+          id, manifest, config, directory, packageFile, zankyo, baseUrl: this.baseUrl,
           settings: {
             get: () => this.packageSettings(id).get(),
             set: patch => this.packageSettings(id).set(patch),
@@ -321,7 +333,7 @@ export class ZankyoMods {
               try { module = require(path); }
               finally {
                 for (const loaded of Object.keys(require.cache)) {
-                  const rel = relative(realpathSync(directory), loaded);
+                  const rel = relative(root, loaded);
                   if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`)) dependencies.add(rel);
                 }
               }
@@ -331,6 +343,7 @@ export class ZankyoMods {
           }, compat.context.console, compat.window, compat.window.setTimeout, compat.window.setInterval, compat.window.clearTimeout, compat.window.clearInterval);
         } catch (error) {
           await this.disposeNow(id);
+          signature = fingerprint();
           throw error;
         }
         record.signature = fingerprint();
