@@ -4,11 +4,17 @@
 
 [下载](https://github.com/ChunchunOwO/ShinawaseLoader/releases/latest) / [安装](#安装) / [Mod Market](https://echo.shiinasuki.com/mod-market/) / [SDK](ShinawaseLoader/SDK.md)
 
-我以前一直以为用 [Rust](https://store.steampowered.com/app/252490/Rust/) 重构万物的意思是你们用 Rust 把万物重构一遍，直到 ECHO 把 Electron 换成了 [GPUI](https://www.gpui.rs/) 我才知道你们用 Rust 重构一下，万物得跟着你们重构一遍。
+用 [Rust](https://store.steampowered.com/app/252490/Rust/) 重构万物之前能不能他妈的问一下万物这两天有没有空？
 
-我他妈就是那个万物。
+我寻思 ECHO 从 Electron 换到 [GPUI](https://www.gpui.rs/) 关我鸡巴事，我在自己仓库里 `git ls-files '*.rs'` 连个屁都没放出来，结果 ECHO 那边把 Chromium 删了，我这边开始[写浏览器](ShinawaseLoader/zankyo-page.mjs#L36-L45)了。
 
-以前给 ECHO 写 ModLoader 的时候我做梦也想不到有朝一日我还得负责实现 [`querySelector`](ShinawaseLoader/zankyo-page.mjs#L40-L44)，这个东西以前归[谷歌](https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/dom/container_node.cc)写，现在归我写了，关于 Rust 的[所有权转移](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html)我目前就理解到这里。
+```js
+window.window = window;
+```
+
+以上是我为了适配一款使用 Rust 编写的原生音乐播放器写的[原生 JavaScript](ShinawaseLoader/zankyo-compat.mjs#L311-L312)。
+
+不得不承认 Rust 的[零成本抽象](https://blog.rust-lang.org/2015/05/11/traits/)确实牛逼，你就是把 ECHO 的[火焰图](https://www.brendangregg.com/flamegraphs.html)放大一万倍也找不到我的周六周日。
 
 ## 安装
 
@@ -56,25 +62,38 @@ Linux 没找到 Node 22+ 会自动下载并校验。只装 Loader 可以加 `--n
 
 外部 Mod 不受 ECHO 内置插件 VM 的沙箱限制，可以带主进程脚本和原生代码。只装你信得过的包。
 
-## ECHO 换了 GPUI，旧 Mod 还能用吗
+## ECHO 都他妈没有浏览器了你在写什么
 
-Electron 版的 ECHO 里有一整个 Chromium，Loader 默认通过本机 CDP 把启用的 Mod 注入主窗口，你写 `document.createElement`，剩下的事情 Chromium 替你做了。
+对啊我也想问。
 
-ECHO 用 Rust 和 GPUI 重写了界面，Chromium 没了，`document` 也跟着没了。你要是只调了几个播放 API 那还有救，Loader 给旧代码留了一份 [`window.echo`](ShinawaseLoader/zankyo-compat.mjs#L311-L314)。至于侧栏，给各位欣赏一下我们自己写的 [`querySelector`](ShinawaseLoader/zankyo-page.mjs#L36-L45) 到底是个什么水平。
+以前给 Electron 版 ECHO 加个侧栏页，Loader 通过本机 CDP 把你的 Mod 丢进主窗口，你往 `root.innerHTML` 里写一坨屎，接下来怎么把这坨屎显示出来是[谷歌的技术难题](https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/core/html/parser/)。现在 ECHO 用 Rust 重写了，怎么把屎显示出来成了我的技术难题。你们管这个叫[所有权转移](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html)吗？
+
+当然本人也没有辜负谷歌对我的信任，光是 HTML 标准里规定怎么解析 HTML 的部分就有[这么长](https://html.spec.whatwg.org/multipage/parsing.html)，我看了一下我写的兼容层，[一行](ShinawaseLoader/zankyo-page.mjs#L6)。
+
+给各位欣赏一下在旧侧栏的 `render(root)` 里写这两行的效果。
 
 ```js
-root.innerHTML = '<h1 id="title">标题</h1><button id="play">播放</button>';
-root.querySelector('#play').onclick = () => console.log('找到了');
-root.querySelector('#title'); // null
+root.innerHTML = '<div id="a" style="display:none">这行字千万别给用户看到</div>';
+root.querySelector('#a'); // null
 ```
 
-你说标题没了吧，屏幕上还写着标题两个大字，你说他在吧，找不到。我打开源码一看这玩意管你要找哪个 ID 他都去[按钮里面找](ShinawaseLoader/zankyo-page.mjs#L40-L43)。
+Loader 交给 GPUI 的东西长这样。
 
-因为 Loader 给旧侧栏做兼容的时候用[一行正则](ShinawaseLoader/zankyo-page.mjs#L6)把简单的 HTML 拆成了 GPUI 控件，标题交给 GPUI 画完就没他什么事了，按钮还得留着给你绑 `onclick`。把标题改成按钮就找到了。
+```json
+{ "kind": "text", "text": "这行字千万别给用户看到" }
+```
 
-所以如果你想提个 Issue 让我把剩下的 [CSS 选择器](https://www.w3.org/TR/selectors-4/)也实现一下，我这边有个现成的[开源项目](https://www.electronjs.org/zh/)建议 ECHO 考虑引入。
+用户看得见，我他妈找不到。合着 `display:none` 是对我生效的。
 
-外部 GPUI 适配还在实验阶段，需要支持 Shinawase 接口的 Zankyo 构建，从 Loader 启动。启动器会[自动识别](ShinawaseLoader/echo-runtime.mjs#L67-L82)。看到 `incompatible` 先看[兼容范围](ShinawaseLoader/SDK.md#electron-api-compatibility-on-zankyo)，依赖完整 DOM、CSS 或 Electron 主进程的代码得移植。`zankyo.entry` 由 Loader 加载，`gpui.entry` 走 ECHO 的标准插件接口，显示 `gpui-plugin` 就去 ECHO 的插件页授权和启用。
+翻了一下[源码](ShinawaseLoader/zankyo-page.mjs#L13-L18)，`style` 读完就扔了，`id` 只有按钮要留着绑 `onclick` 才存，所以这个 [`querySelector`](ShinawaseLoader/zankyo-page.mjs#L40-L43) 无论你他妈找什么 ID 都只会去按钮里找。更先进的是 `div` 和 `span` 目前均已支持，至于 [`div` 里面放个 `span`](ShinawaseLoader/zankyo-page.mjs#L6-L9) 这种比较激进的前端技术暂不支持。
+
+我已经给 ECHO 找到了个能一次性解决以上所有问题并且连 JavaScript 运行时都给你带上了的[跨平台 UI 框架](https://www.electronjs.org/zh/)。
+
+### 旧 Mod 还能用吗
+
+启动器会[识别](ShinawaseLoader/echo-runtime.mjs#L67-L82) Electron 和支持 Shinawase 接口的 Zankyo 构建。GPUI 适配还在实验阶段，要从 Loader 启动。只调播放 API 或注册简单侧栏页的旧脚本可以先试试。看到 `incompatible` 就对照[兼容范围](ShinawaseLoader/SDK.md#electron-api-compatibility-on-zankyo)看哪里得改，完整 DOM、CSS 和 Electron 主进程都得另做适配。
+
+`zankyo.entry` 由 Loader 加载。`gpui.entry` 走 ECHO 的标准插件接口，显示 `gpui-plugin` 就去 ECHO 的插件页授权和启用。
 
 ## 写 Mod
 
